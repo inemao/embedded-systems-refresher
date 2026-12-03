@@ -1,38 +1,32 @@
 # Pico SDK / CMake build output
 build/
-**/build/
+build-ns/
 
 # Compiled binaries
 a.out
 firmware_sim
 *.elf
 *.uf2
+*.o
 
-# macOS
-.DS_Store
+# Generated host test executables
+/max30102-cpp-driver/*_test
+/max30102-cpp-driver/adaptive_ema_sweep
 
-# VS Code
-.vscode/
+# Generated assembly listings
+/max30102-cpp-driver/indexing_assembly.s
+/max30102-cpp-driver/indexing_assembly_m33.s
 
-# Python virtual environments
+# Generated numerical analysis results
+/max30102-cpp-driver/analysis/*_cpp.csv
+
+# Python virtual environments and cache
 .venv/
-**/.venv/
-# Generated Pico/CMake build files
-**/build/
+__pycache__/
+*.pyc
 
 # macOS metadata
 .DS_Store
-**/.DS_Store
-
-# Python environments and cache
-.venv/
-**/.venv/
-__pycache__/
-**/__pycache__/
-*.pyc
 
 # Editor-specific local settings
-**/.vscode/
-
-# Additional Pico build configurations
-**/build-ns/
+.vscode/

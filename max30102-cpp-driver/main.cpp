@@ -9,6 +9,10 @@
 #include "task.h"
 #include "queue.h"
 
+#include "AdaptiveOffsetEMA.hpp"
+#include "SymmetricFIR.hpp"
+#include "FIRCoefficients.hpp"
+
 #define SDA_PIN 4
 #define SCL_PIN 5
 
@@ -63,7 +67,7 @@ void heartbeat_task(void* parameters)
 
     while (true)
     {
-        printf("FreeRTOS heartbeat\n");
+        // printf("FreeRTOS heartbeat\n");
 
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
@@ -71,6 +75,18 @@ void heartbeat_task(void* parameters)
 
 void ppg_processing_task(void* parameters) {
     (void)parameters;
+
+    static AdaptiveOffsetEMA red_baseline(
+        0.001f, 512.0f);
+
+    static AdaptiveOffsetEMA ir_baseline(
+        0.001f, 512.0f);
+
+    static SymmetricFIR<ppg::fir_taps>
+        red_fir(ppg::fir_coefficients);
+
+    static SymmetricFIR<ppg::fir_taps>
+        ir_fir(ppg::fir_coefficients);
 
     MAX30102::Sample sample;
     uint32_t processed_count = 0;
@@ -81,12 +97,34 @@ void ppg_processing_task(void* parameters) {
                 &sample,
                 portMAX_DELAY) == pdPASS) {
 
+            const float red_raw =
+                static_cast<float>(sample.red);
+
+            const float ir_raw =
+                static_cast<float>(sample.ir);
+
+            const float red_centered =
+                red_baseline.process(red_raw);
+
+            const float ir_centered =
+                ir_baseline.process(ir_raw);
+
+            const float red_filtered =
+                red_fir.process(red_centered);
+
+            const float ir_filtered =
+                ir_fir.process(ir_centered);
+
             processed_count++;
 
-            if (processed_count % 100 == 0) {
-                printf("Processed PPG samples: %lu\n",
-                    (unsigned long)processed_count);
-            }
+            printf(
+                "%lu,%lu,%lu,%.3f,%.3f\n",
+                (unsigned long)processed_count,
+                (unsigned long)sample.red,
+                (unsigned long)sample.ir,
+                static_cast<double>(red_filtered),
+                static_cast<double>(ir_filtered)
+            );
         }
     }
 }
@@ -148,9 +186,9 @@ void sensor_acquisition_task(void* parameters)
             sample_count++;
 
             if (sample_count % 100 == 0) {
-            printf("Red: %lu, IR: %lu\n",
-                    (unsigned long)sample.red,
-                    (unsigned long)sample.ir);
+            //printf("Red: %lu, IR: %lu\n",
+            //        (unsigned long)sample.red,
+            //        (unsigned long)sample.ir);
             }
 
             samples_processed++;
