@@ -73,3 +73,25 @@ target_include_directories(max30102-cpp-driver PRIVATE
 
 pico_add_extra_outputs(max30102-cpp-driver)
 
+# Standalone FIR performance benchmark
+add_executable(fir_benchmark
+    fir_benchmark.cpp
+)
+
+pico_set_program_name(fir_benchmark "fir_benchmark")
+pico_set_program_version(fir_benchmark "0.1")
+
+pico_enable_stdio_uart(fir_benchmark 0)
+pico_enable_stdio_usb(fir_benchmark 1)
+
+target_link_libraries(fir_benchmark
+    pico_stdlib
+    hardware_timer
+    hardware_clocks
+)
+
+target_include_directories(fir_benchmark PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}
+)
+
+pico_add_extra_outputs(fir_benchmark)

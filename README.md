@@ -169,12 +169,28 @@ FreeRTOS queue (32 samples)
     |  xQueueReceive()
     v
 FreeRTOS processing task (priority 1)
-    |  Consume samples
+    |  Independent Red / IR processing
     v
-PPG signal-processing pipeline (planned)
+Adaptive offset EMA
+    |  Baseline estimation and AC extraction
+    v
+381-tap symmetric equiripple FIR
+    |  Filtered PPG waveforms
+    v
+USB CDC serial stream
+    |
+    v
+Python host application
+    |  Live waveform visualization
+    |  FIR delay compensation
+    |  Systolic peak detection
+    v
+Prototype pulse rate estimation
 ```
 
-A separate heartbeat task runs at priority 1 to provide a basic indication that the scheduler continues operating.
+A separate heartbeat task runs at priority 1.
+Periodic heartbeat logging is disabled during
+continuous CSV waveform streaming.
 
 #### Implementation
 
@@ -209,16 +225,150 @@ Initial hardware testing demonstrated:
 
 These observations establish basic functional operation under the tested conditions. They do not yet establish worst-case scheduling latency, long-duration reliability, or guaranteed lossless acquisition.
 
+This is an educational engineering prototype, not a clinically validated pulse oximeter.
+
+### MAX30102 — Real-Time Embedded PPG Signal Processing
+
+Extended the FreeRTOS acquisition architecture with a dual-channel digital signal processing pipeline running on the Raspberry Pi Pico 2.
+
+The objective is to extract pulsatile photoplethysmography (PPG) waveforms while minimizing numerical error, frequency-dependent phase distortion, and computational overhead.
+
+See [`max30102-cpp-driver`](max30102-cpp-driver/).
+
+#### Signal Processing Pipeline
+
+- Independent red and infrared signal processing at 100 Hz.
+- Adaptive offset exponential moving average (EMA) for baseline estimation and AC extraction.
+- 381-tap symmetric equiripple FIR filtering.
+- Circular-buffer-based filter implementation.
+- Continuous streaming of raw and filtered measurements over USB CDC.
+- Host-side waveform visualization and prototype pulse rate estimation.
+
+#### Filter Design and Selection
+
+Evaluated EMA, Butterworth IIR, and FIR filtering approaches using analytical frequency responses, synthetic physiological signals, and C++ implementations.
+
+Design investigations included:
+
+- Z-transforms and pole-zero analysis.
+- Frequency response and group delay.
+- Butterworth second-order sections using direct form II transposed.
+- FIR windowing and equiripple optimization.
+- Filter length and transition-band trade-offs.
+- Float32 coefficient quantization.
+- Pulse morphology distortion.
+
+The symmetric FIR architecture was selected because preserving relative harmonic phase is important for subsequent PPG morphology analysis.
+
+Although the Butterworth filter offers lower latency and computational cost, its frequency-dependent group delay can distort waveform morphology.
+
+The selected FIR filter introduces a fixed group delay of 1.9 seconds at 100 Hz.
+
+#### Numerical Precision
+
+PPG measurements contain a relatively large DC component compared with their pulsatile AC component.
+
+Investigated floating-point precision limitations associated with processing small physiological variations superimposed on large optical baselines.
+
+Implemented an adaptive offset EMA that represents the estimated baseline relative to a reference value. The reference is periodically recentered to limit the magnitude of internal state variables.
+
+This approach reduces numerical error while preserving the represented baseline during reference updates.
+
+#### Embedded Computational Optimization
+
+Implemented and compared three symmetric FIR circular-buffer indexing strategies:
+
+- Modulo-based indexing.
+- Conditional-subtraction indexing.
+- Power-of-two buffer indexing using bit masking.
+
+Examined compiler-generated ARM Cortex-M33 assembly and benchmarked execution time directly on the RP2350.
+
+The conditional-subtraction implementation was selected because it reduced execution time relative to modulo indexing without requiring the additional memory of a power-of-two history buffer.
+
+#### Quantitative Engineering Results
+
+| Metric | Measured or calculated result |
+|---|---:|
+| Sampling frequency | 100 Hz |
+| FIR filter length | 381 taps |
+| FIR group delay | 1.9 s |
+| Maximum gain error at tested harmonics (1.2–6 Hz) | 0.724% |
+| Group-delay dispersion at tested harmonics | 1.69 ms |
+| Synthetic harmonic morphology reconstruction NRMSE | 1.33% |
+| Lower stopband maximum gain | −43.39 dB |
+| Upper stopband maximum gain | −43.24 dB |
+| Modulo FIR average execution time | 35.08 µs/sample |
+| Conditional-subtraction FIR average execution time | 27.78 µs/sample |
+| Execution-time reduction | 20.8% |
+| Estimated dual-channel FIR processing utilization | 0.56% |
+| FIR history storage per channel | 1,524 bytes |
+| Numerical mismatches across three FIR implementations | 0 / 6,000 samples per test |
+
+Frequency-response and morphology results characterize the combined EMA–FIR pipeline using analytical and synthetic test signals.
+
+Execution-time measurements were obtained from standalone on-device benchmarks. The utilization estimate excludes acquisition, EMA processing, RTOS scheduling, and serial communication.
+
+These measurements do not establish worst-case execution time or clinical performance.
+
+#### Live PPG Visualization
+
+A Python application receives continuous raw and filtered red and infrared PPG measurements from the microcontroller.
+
+The application provides:
+
+- Rolling waveform visualization using Matplotlib.
+- USB serial communication using PySerial.
+- Compensation for the FIR filter's fixed group delay.
+- Infrared waveform inversion for positive-going pulse visualization.
+- Host-side peak detection using SciPy.
+- Prototype pulse rate estimation from interbeat intervals.
+
+The firmware performs baseline removal and FIR filtering. Peak detection and pulse rate estimation currently execute on the host computer.
+
+![Live PPG acquisition and signal processing](max30102-cpp-driver/docs/images/live_ppg.png)
+
+*Live red and infrared PPG acquisition at 100 Hz,
+with embedded baseline removal and FIR filtering,
+host-side systolic peak detection, and prototype
+pulse rate estimation.*
+
+#### Verification and Reproducibility
+
+The project includes C++ test programs and Python analysis scripts covering:
+
+- EMA step and frequency responses.
+- Butterworth frequency response and group delay.
+- FIR impulse response and convolution accuracy.
+- Floating-point precision characterization.
+- Synthetic PPG morphology preservation.
+- Filter coefficient generation.
+- On-device execution-time benchmarking.
+- Sample-by-sample numerical comparison of FIR implementations.
+
+Analysis scripts are available in [`analysis/`](max30102-cpp-driver/analysis/).
+
+Generated executables, assembly listings, and numerical CSV outputs are excluded from version control. The corresponding source programs are retained.
+
+#### Current Limitations
+
+- The FIR filter introduces 1.9 seconds of latency.
+- End-to-end sample-loss detection is not yet complete.
+- Worst-case execution time and scheduling latency have not been established.
+- Task stack utilization has not yet been fully characterized.
+- Pulse detection remains susceptible to motion artifacts and changes in signal amplitude.
+- Physiological feature extraction has not been clinically validated.
+
 #### Next Steps
 
-- Implement EMA-based PPG baseline estimation and AC extraction.
-- Characterize filter behavior using Z-transforms and pole-zero analysis.
-- Implement and validate heart-rate estimation.
-- Compare EMA, Butterworth IIR, and FIR filtering approaches.
-- Measure execution time, memory usage, and scheduling latency.
-- Investigate PPG waveform morphology and physiological feature extraction.
+- Implement causal systolic peak detection in embedded C++.
+- Develop adaptive pulse detection and signal-quality assessment.
+- Implement acquisition sequence numbering and improved FIFO overflow diagnostics.
+- Extract pulse morphology and vascular waveform features.
+- Evaluate embedded machine learning for biomedical signal analysis.
+- Investigate multicore processing on the RP2350.
 
-This is an educational engineering prototype, not a clinically validated pulse oximeter.
+This project is an educational biomedical engineering prototype and is not intended for clinical diagnosis or patient monitoring.
 
 ## Development Environment
 
@@ -253,22 +403,33 @@ USB CDC serial communication is used for host-side debugging and diagnostic outp
 - Direct-to-task notifications
 - Priority-based task scheduling
 - Producer-consumer communication using FreeRTOS queues
+- EMA baseline estimation and AC extraction
+- Z-transform and pole-zero analysis
+- Butterworth IIR and equiripple FIR filter design
+- Filter frequency-response and group-delay comparisons
+- Adaptive offset EMA for numerical precision
+- ARM Cortex-M33 assembly analysis
+- On-device FIR execution-time benchmarking
+- Real-time dual-channel PPG signal processing
+- Live PPG waveform visualization
+- Host-side prototype pulse rate estimation
 
 ### In Progress
 
-- PPG signal processing
-- EMA baseline estimation and AC extraction
-- Z-transform and pole-zero analysis
-- Heart-rate estimation
+- Causal systolic peak detection
+- Adaptive pulse detection thresholds
+- Embedded pulse rate estimation
 
 ### Planned
 
-- Butterworth IIR and FIR filter design
-- Filter performance comparisons
+- PPG signal-quality assessment
+- End-to-end sample-loss detection
 - PPG waveform morphology analysis
-- Execution-time and scheduling-latency measurements
+- Vascular waveform feature extraction
+- Worst-case execution-time and scheduling-latency analysis
 - Stack and memory usage analysis
 - SpO2 estimation and calibration considerations
 - UART, SPI, and DMA
+- RP2350 multicore processing
 - Embedded machine learning
 - Biomedical-device capstone project
